@@ -69,7 +69,9 @@ export default function UploadDropzone(props) {
       const s3Client = getS3Client(credentials);
 
       for (const file of files) {
-        const key = `${prefix}${file.name}`;
+        const relativePath = file.customPath || file.webkitRelativePath || file.name;
+        const cleanPath = relativePath.startsWith('/') ? relativePath.substring(1) : relativePath;
+        const key = `${prefix}${cleanPath}`;
 
         try {
           await uploadWithMultipart(s3Client, bucketName, key, file, setProgress);
@@ -96,8 +98,56 @@ export default function UploadDropzone(props) {
   const handleDrop = async (e) => {
     e.preventDefault();
     setDragActive(false);
-    const files = Array.from(e.dataTransfer.files);
-    if (files.length > 0) await processFiles(files);
+
+    if (e.dataTransfer.items) {
+      const items = e.dataTransfer.items;
+      const files = [];
+
+      const traverseFileTree = async (item, path = '') => {
+        return new Promise((resolve) => {
+          if (item.isFile) {
+            item.file((file) => {
+              file.customPath = path + file.name;
+              files.push(file);
+              resolve();
+            });
+          } else if (item.isDirectory) {
+            const dirReader = item.createReader();
+            const readAllEntries = async (reader) => {
+              let allEntries = [];
+              const readEntries = () => new Promise((res, rej) => reader.readEntries(res, rej));
+              let entries;
+              do {
+                entries = await readEntries();
+                allEntries = allEntries.concat(entries);
+              } while (entries.length > 0);
+              return allEntries;
+            };
+
+            readAllEntries(dirReader).then(async (entries) => {
+              for (const entry of entries) {
+                await traverseFileTree(entry, path + item.name + '/');
+              }
+              resolve();
+            });
+          } else {
+             resolve();
+          }
+        });
+      };
+
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i].webkitGetAsEntry();
+        if (item) {
+          await traverseFileTree(item);
+        }
+      }
+
+      if (files.length > 0) await processFiles(files);
+    } else {
+      const files = Array.from(e.dataTransfer.files);
+      if (files.length > 0) await processFiles(files);
+    }
   };
 
   const handleChange = async (e) => {
@@ -134,12 +184,21 @@ export default function UploadDropzone(props) {
                 Drag and drop files here, or click to browse your computer.
               </p>
               
-              <input type="file" multiple onChange={handleChange} className="hidden" id="file-upload" disabled={uploading} />
-              <label htmlFor="file-upload">
-                <Button className="macos-button-primary px-8 py-2.5 h-auto text-sm font-bold uppercase tracking-wider" asChild>
-                  <span>Select Files</span>
-                </Button>
-              </label>
+              <div className="flex gap-4 mt-4">
+                <input type="file" multiple onChange={handleChange} className="hidden" id="file-upload" disabled={uploading} />
+                <label htmlFor="file-upload">
+                  <Button className="macos-button-primary px-8 py-2.5 h-auto text-sm font-bold uppercase tracking-wider" asChild>
+                    <span>Select Files</span>
+                  </Button>
+                </label>
+                
+                <input type="file" webkitdirectory="" onChange={handleChange} className="hidden" id="folder-upload" disabled={uploading} />
+                <label htmlFor="folder-upload">
+                  <Button variant="outline" className="px-8 py-2.5 h-auto text-sm font-bold uppercase tracking-wider border-border/50 text-muted-foreground hover:bg-black/5 dark:hover:bg-white/5" asChild>
+                    <span>Select Folder</span>
+                  </Button>
+                </label>
+              </div>
             </motion.div>
           )}
 
